@@ -65,6 +65,11 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
         "-t", "--threads", type=int, default=4, help="Number of CPU threads (default: 4)."
     )
     parser.add_argument("--seed", type=int, default=1, help="Random seed (default: 1).")
+    parser.add_argument(
+        "--plot",
+        action="store_true",
+        help="Save 4-panel diagnostic overview PNG figure(s) to --outdir.",
+    )
     parser.add_argument("--quiet", action="store_true", help="Suppress progress messages.")
 
 
@@ -204,6 +209,10 @@ def main(argv: List[str] | None = None) -> int:
 
         if args.save_bias:
             bias_mod.save_npz(outdir / f"{prefix}.bias_model.npz")
+        if args.plot:
+            from .plot import plot_sample_overview
+
+            plot_sample_overview(res, outdir / f"{prefix}.diagnostics.png")
         if verbose:
             print(f"[fastJCC] Wrote {gene_out}, {junc_out}, and {qc_out}.")
         return 0
@@ -246,6 +255,17 @@ def main(argv: List[str] | None = None) -> int:
                     index=False,
                     float_format="%.6g",
                 )
+        if args.plot:
+            from .plot import plot_cohort_overview, plot_sample_overview
+
+            plot_cohort_overview(cohort_res, outdir / "cohort.diagnostics.png")
+            if args.write_per_sample:
+                s_dir = outdir / "samples"
+                s_dir.mkdir(parents=True, exist_ok=True)
+                for s_res in cohort_res.sample_results:
+                    plot_sample_overview(
+                        s_res, s_dir / f"{s_res.sample_name}.diagnostics.png"
+                    )
         if verbose:
             print(f"[fastJCC] Wrote {coh_gene_out} and {coh_qc_out}.")
         return 0

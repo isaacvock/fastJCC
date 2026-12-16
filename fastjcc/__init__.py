@@ -12,6 +12,7 @@ from .io import (
     scan_bam_for_bias_and_sj,
 )
 from .pipeline import SampleSpec, analyze_cohort, analyze_sample
+from .plot import plot_cohort_overview, plot_sample_overview
 from .predict import (
     aggregate_predicted_junction_counts,
     predict_junction_probabilities,
@@ -48,4 +49,6 @@ __all__ = [
     "SampleSpec",
     "analyze_sample",
     "analyze_cohort",
+    "plot_sample_overview",
+    "plot_cohort_overview",
 ]

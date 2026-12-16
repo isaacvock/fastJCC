@@ -22,6 +22,19 @@ def _interp_exp_grid(val_01: float, exp_grid: np.ndarray) -> float:
     return exp_grid[idx] + frac * (exp_grid[idx + 1] - exp_grid[idx])
 
 
+@nb.njit(inline="always")
+def _interp_dfrag(flen: float, l_min: int, d_frag: np.ndarray) -> float:
+    x = flen - float(l_min)
+    max_idx = len(d_frag) - 1
+    if x <= 0.0:
+        return d_frag[0]
+    if x >= float(max_idx):
+        return d_frag[max_idx]
+    idx = int(x)
+    frac = x - float(idx)
+    return d_frag[idx] + frac * (d_frag[idx + 1] - d_frag[idx])
+
+
 @nb.njit(cache=True)
 def _predict_single_tx_pe(
     seq: np.ndarray,
@@ -103,6 +116,8 @@ def _predict_single_tx_pe(
         n_blk = (L + b - 1) // b
         A5_blk = np.zeros(n_blk, dtype=np.float64)
         A3_blk = np.zeros(n_blk, dtype=np.float64)
+        S5_bar = np.zeros(n_blk, dtype=np.float64)
+        E3_bar = np.zeros(n_blk, dtype=np.float64)
         blk_s = np.zeros(n_blk, dtype=np.int32)
         blk_e = np.zeros(n_blk, dtype=np.int32)
         for u in range(n_blk):
@@ -114,11 +129,20 @@ def _predict_single_tx_pe(
             blk_e[u] = ue
             s5 = 0.0
             s3 = 0.0
+            ws5 = 0.0
+            we3 = 0.0
             for idx_p in range(us, ue):
-                s5 += A5[idx_p]
-                s3 += A3[idx_p]
+                pf = float(idx_p)
+                a5p = A5[idx_p]
+                a3p = A3[idx_p]
+                s5 += a5p
+                s3 += a3p
+                ws5 += pf * a5p
+                we3 += pf * a3p
             A5_blk[u] = s5
             A3_blk[u] = s3
+            S5_bar[u] = (ws5 / s5) if s5 > 0.0 else (0.5 * float(us + ue - 1))
+            E3_bar[u] = (we3 / s3) if s3 > 0.0 else (0.5 * float(us + ue - 1))
 
         for u in range(n_blk):
             us = blk_s[u]
@@ -132,8 +156,12 @@ def _predict_single_tx_pe(
                 v_max_pos = L - 1
             v_hi = v_max_pos // b
 
-            s_mid = 0.5 * float(us + ue - 1)
-            s_mid_i = (us + ue) >> 1
+            s_mid = S5_bar[u]
+            s_mid_i = int(s_mid + 0.5)
+            if s_mid_i < 0:
+                s_mid_i = 0
+            elif s_mid_i >= L:
+                s_mid_i = L - 1
             gc_us = gc_pref[s_mid_i]
             a5_b = A5_blk[u]
 
@@ -145,8 +173,12 @@ def _predict_single_tx_pe(
                 if l_pair_max < l_lo or l_pair_min > l_hi:
                     continue
 
-                e_mid = 0.5 * float(vs + ve - 1)
-                e_mid_i = (vs + ve) >> 1
+                e_mid = E3_bar[v]
+                e_mid_i = int(e_mid + 0.5)
+                if e_mid_i < 0:
+                    e_mid_i = 0
+                elif e_mid_i >= L:
+                    e_mid_i = L - 1
                 flen_mid = e_mid - s_mid + 1.0
                 if flen_mid < 1.0:
                     flen_mid = 1.0
@@ -161,12 +193,7 @@ def _predict_single_tx_pe(
                 )
 
                 if l_pair_min >= l_lo and l_pair_max <= l_hi:
-                    l_idx = int(flen_mid + 0.5) - l_min
-                    if l_idx < 0:
-                        l_idx = 0
-                    elif l_idx >= len(d_frag):
-                        l_idx = len(d_frag) - 1
-                    Z_t += a5_b * A3_blk[v] * d_frag[l_idx] * smooth
+                    Z_t += a5_b * A3_blk[v] * _interp_dfrag(flen_mid, l_min, d_frag) * smooth
                 else:
                     sub_acc = 0.0
                     for s in range(us, ue):
@@ -187,6 +214,12 @@ def _predict_single_tx_pe(
     # 2. Sequenced-mate overhang integration around each splice junction p_j
     len_r1 = len(r1_surv)
     len_r2 = len(r2_surv)
+    max_pos_r1 = len_r1 - 1
+    while max_pos_r1 > 0 and r1_surv[max_pos_r1] <= 0.0:
+        max_pos_r1 -= 1
+    max_pos_r2 = len_r2 - 1
+    while max_pos_r2 > 0 and r2_surv[max_pos_r2] <= 0.0:
+        max_pos_r2 -= 1
 
     if block_size <= 1 or L <= 512 or short_tx:
         for j in range(n_j):
@@ -198,15 +231,13 @@ def _predict_single_tx_pe(
                 continue
 
             N_tj = 0.0
-            s_strip1 = p_j + min_overhang + 2 - len_r1
+            s_strip1 = p_j + min_overhang + 1 - max_pos_r1
             if s_strip1 < 0:
                 s_strip1 = 0
 
             for s in range(s_strip1, s_max_j + 1):
                 r1_req = p_j + min_overhang - s + 1
-                q1 = r1_surv[r1_req] if r1_req < len_r1 else 0.0
-                if q1 <= 0.0:
-                    continue
+                q1 = r1_surv[r1_req] if r1_req <= max_pos_r1 else 0.0
                 e_lo = s + l_lo - 1
                 if e_lo < e_min_j:
                     e_lo = e_min_j
@@ -220,8 +251,10 @@ def _predict_single_tx_pe(
                 gc_s = gc_pref[s]
                 for e in range(e_lo, e_hi + 1):
                     r2_req = e - p_j + min_overhang
-                    q2 = r2_surv[r2_req] if r2_req < len_r2 else 0.0
+                    q2 = r2_surv[r2_req] if r2_req <= max_pos_r2 else 0.0
                     p_span = q1 + q2 - q1 * q2
+                    if p_span <= 0.0:
+                        continue
                     flen = e - s + 1
                     df = 1.0 if short_tx else d_frag[flen - l_min]
                     gc_val = float(gc_pref[e + 1] - gc_s) / float(flen)
@@ -239,13 +272,13 @@ def _predict_single_tx_pe(
             if s_upper_strip2 > s_max_j:
                 s_upper_strip2 = s_max_j
 
-            if s_upper_strip2 >= 0:
-                e_strip2_max = p_j - min_overhang + len_r2 - 1
+            if s_upper_strip2 >= 0 and max_pos_r2 > 0:
+                e_strip2_max = p_j - min_overhang + max_pos_r2
                 if e_strip2_max >= L:
                     e_strip2_max = L - 1
                 for e in range(e_min_j, e_strip2_max + 1):
                     r2_req = e - p_j + min_overhang
-                    q2 = r2_surv[r2_req] if r2_req < len_r2 else 0.0
+                    q2 = r2_surv[r2_req] if r2_req <= max_pos_r2 else 0.0
                     if q2 <= 0.0:
                         continue
                     s_lo = e - l_hi + 1
@@ -371,8 +404,12 @@ def _predict_single_tx_pe(
                 if v_lo > v_hi:
                     continue
 
-                s_mid = 0.5 * float(us + ue - 1)
-                s_mid_i = (us + ue) >> 1
+                s_mid = S5_bar[u]
+                s_mid_i = int(s_mid + 0.5)
+                if s_mid_i < 0:
+                    s_mid_i = 0
+                elif s_mid_i >= L:
+                    s_mid_i = L - 1
                 gc_us = gc_pref[s_mid_i]
 
                 for v in range(v_lo, v_hi + 1):
@@ -386,8 +423,12 @@ def _predict_single_tx_pe(
                     if l_pair_max < l_lo or l_pair_min > l_hi:
                         continue
 
-                    e_mid = 0.5 * float(vs + ve - 1)
-                    e_mid_i = (vs + ve) >> 1
+                    e_mid = E3_bar[v]
+                    e_mid_i = int(e_mid + 0.5)
+                    if e_mid_i < 0:
+                        e_mid_i = 0
+                    elif e_mid_i >= L:
+                        e_mid_i = L - 1
                     flen_mid = e_mid - s_mid + 1.0
                     if flen_mid < 1.0:
                         flen_mid = 1.0
@@ -409,13 +450,8 @@ def _predict_single_tx_pe(
                         and (ue - 1) <= s_max_j
                         and vs >= e_min_j
                     ):
-                        l_idx = int(flen_mid + 0.5) - l_min
-                        if l_idx < 0:
-                            l_idx = 0
-                        elif l_idx >= len(d_frag):
-                            l_idx = len(d_frag) - 1
                         pair_mass = q1_b * A3_val_blk[v] + rem_b * q2_b
-                        N_tj += pair_mass * d_frag[l_idx] * smooth
+                        N_tj += pair_mass * _interp_dfrag(flen_mid, l_min, d_frag) * smooth
                     else:
                         # Exact 1-bp evaluation on boundary-straddling 4x4 block
                         s_end_b = ue if (ue - 1) <= s_max_j else (s_max_j + 1)

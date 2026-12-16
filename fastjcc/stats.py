@@ -81,15 +81,17 @@ def _randn_box_muller(state: np.uint64) -> Tuple[np.uint64, float]:
 
 @nb.njit(inline="always")
 def _sample_gamma(state: np.uint64, alpha: float) -> Tuple[np.uint64, float]:
-    """Marsaglia-Tsang Gamma(alpha, 1) sampler supporting alpha > 0."""
+    """Non-recursive Marsaglia-Tsang Gamma(alpha, 1) sampler supporting alpha > 0."""
     if alpha <= 0.0:
         return state, 0.0
-    if alpha < 1.0:
-        state, g1 = _sample_gamma(state, alpha + 1.0)
-        state, u = _splitmix64_next(state)
-        return state, g1 * (u ** (1.0 / alpha))
+    boost = 1.0
+    eff_alpha = alpha
+    if eff_alpha < 1.0:
+        state, u_b = _splitmix64_next(state)
+        boost = u_b ** (1.0 / eff_alpha)
+        eff_alpha = eff_alpha + 1.0
 
-    d = alpha - (1.0 / 3.0)
+    d = eff_alpha - (1.0 / 3.0)
     c = 1.0 / np.sqrt(9.0 * d)
     while True:
         state, z = _randn_box_muller(state)
@@ -99,9 +101,9 @@ def _sample_gamma(state: np.uint64, alpha: float) -> Tuple[np.uint64, float]:
         v3 = v * v * v
         state, u = _splitmix64_next(state)
         if u < 1.0 - 0.0331 * (z * z) * (z * z):
-            return state, d * v3
+            return state, d * v3 * boost
         if np.log(u) < 0.5 * z * z + d * (1.0 - v3 + np.log(v3)):
-            return state, d * v3
+            return state, d * v3 * boost
 
 
 @nb.njit(inline="always")
