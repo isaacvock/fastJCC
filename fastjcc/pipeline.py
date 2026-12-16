@@ -88,23 +88,24 @@ def analyze_sample(
         ann = gtf
         if ann.seq_flat is None:
             if verbose:
-                print(f"[fastJCC] Loading transcript sequences from {fasta}...")
+                print(f"[fastJCC] Loading transcript sequences from {fasta}...", flush=True)
             ann.load_sequences(fasta)
     else:
         if verbose:
-            print(f"[fastJCC] Parsing reference annotation {gtf}...")
+            print(f"[fastJCC] Parsing reference annotation {gtf}...", flush=True)
         t0 = time.perf_counter()
         ann = load_annotation(gtf)
         if verbose:
             print(
                 f"[fastJCC] Parsed {ann.n_genes:,} genes, {ann.n_tx:,} transcripts, "
-                f"{ann.n_junc:,} splice junctions ({time.perf_counter() - t0:.2f}s)."
+                f"{ann.n_junc:,} splice junctions ({time.perf_counter() - t0:.2f}s).",
+                flush=True,
             )
-            print(f"[fastJCC] Extracting spliced transcript sequences from {fasta}...")
+            print(f"[fastJCC] Extracting spliced transcript sequences from {fasta}...", flush=True)
         t0 = time.perf_counter()
         ann.load_sequences(fasta)
         if verbose:
-            print(f"[fastJCC] Loaded {len(ann.seq_flat):,} transcript bases ({time.perf_counter() - t0:.2f}s).")
+            print(f"[fastJCC] Loaded {len(ann.seq_flat):,} transcript bases ({time.perf_counter() - t0:.2f}s).", flush=True)
 
     t0 = time.perf_counter()
     q_data = load_quantifications(quant, ann)
@@ -129,7 +130,8 @@ def analyze_sample(
             f"[fastJCC] [{sample_name}] Library={bam_sum.library_type} "
             f"(strand_conf={bam_sum.strand_confidence:.3f}), median_rlen={bam_sum.median_read_length}bp, "
             f"matched_tx={q_data.n_matched:,}/{q_data.n_input_rows:,} ({q_data.source_format}), "
-            f"training_frags={len(bam_sum.frag_tx_idx):,} ({time.perf_counter() - t0:.2f}s)."
+            f"training_frags={len(bam_sum.frag_tx_idx):,} ({time.perf_counter() - t0:.2f}s).",
+            flush=True,
         )
 
     t0 = time.perf_counter()
@@ -158,7 +160,8 @@ def analyze_sample(
         print(
             f"[fastJCC] [{sample_name}] Fitted bias (flen=[{bias_mod.min_frag_len}, {bias_mod.max_frag_len}], "
             f"mean={bias_mod.mean_frag_len:.1f}bp) & predicted {int(np.sum(active_mask)):,} active multi-exon "
-            f"transcripts ({time.perf_counter() - t0:.2f}s)."
+            f"transcripts ({time.perf_counter() - t0:.2f}s).",
+            flush=True,
         )
 
     t0 = time.perf_counter()
@@ -182,7 +185,8 @@ def analyze_sample(
         print(
             f"[fastJCC] [{sample_name}] Calibrated empirical null tau0={res.tau0_hat:.1f} "
             f"(SD={res.bias_dispersion_sd:.3f} on {res.n_calibration_genes} 1-isoform genes); "
-            f"WARN={n_warn}, FAIL={n_fail} ({time.perf_counter() - t0:.2f}s | total={time.perf_counter() - t_start:.2f}s)."
+            f"WARN={n_warn}, FAIL={n_fail} ({time.perf_counter() - t0:.2f}s | total={time.perf_counter() - t_start:.2f}s).",
+            flush=True,
         )
     return res, bias_mod
 
@@ -213,14 +217,15 @@ def analyze_cohort(
             ann.load_sequences(fasta)
     else:
         if verbose:
-            print(f"[fastJCC] Loading reference annotation & sequences once for {len(samples)} samples...")
+            print(f"[fastJCC] Loading reference annotation & sequences once for {len(samples)} samples...", flush=True)
         t0 = time.perf_counter()
         ann = load_annotation(gtf)
         ann.load_sequences(fasta)
         if verbose:
             print(
                 f"[fastJCC] Indexed {ann.n_genes:,} genes, {ann.n_tx:,} transcripts, "
-                f"{ann.n_junc:,} junctions ({time.perf_counter() - t0:.2f}s)."
+                f"{ann.n_junc:,} junctions ({time.perf_counter() - t0:.2f}s).",
+                flush=True,
             )
 
     sample_results: List[SampleJCCResult] = []
@@ -259,6 +264,7 @@ def analyze_cohort(
         counts = cohort_res.cohort_gene_df["cohort_status"].value_counts().to_dict()
         print(
             f"[fastJCC] Cohort aggregation complete ({time.perf_counter() - t0:.2f}s | "
-            f"total={time.perf_counter() - t_cohort:.2f}s): {counts}"
+            f"total={time.perf_counter() - t_cohort:.2f}s): {counts}",
+            flush=True,
         )
     return cohort_res

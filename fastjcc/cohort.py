@@ -259,12 +259,14 @@ def aggregate_cohort_results(
     max_cond_diff_delta_jcc = np.full(n_genes, np.nan, dtype=np.float64)
     max_cond_diff_novel_sj = np.full(n_genes, np.nan, dtype=np.float64)
     p_cond_diff = np.full(n_genes, np.nan, dtype=np.float64)
+    p_novel_diff = np.full(n_genes, np.nan, dtype=np.float64)
 
     cond_status_per_gene: Dict[str, List[str]] = {}
     if has_multi_cond:
         cond_dj_means = []
         cond_dj_vars = []
         cond_nov_means = []
+        cond_nov_reads_sums = []
         cond_depth_sums = []
 
         for c_name in unique_conds:
@@ -324,61 +326,102 @@ def aggregate_cohort_results(
             cond_dj_means.append(c_dj)
             cond_dj_vars.append(c_var)
             cond_nov_means.append(c_nov)
+            cond_nov_reads_sums.append(np.sum(nov_r_c, axis=0))
             cond_depth_sums.append(c_depth)
 
-            # Per-condition pass/fail label
+            # Per-condition pass/fail label: CLEAN_PASS requires genuinely low discrepancy
             c_st = []
             for gi in range(n_genes):
-                if c_depth[gi] < 15.0 and nov_r_c[:, gi].sum() < 10.0:
+                tot_c_nov = float(nov_r_c[:, gi].sum())
+                if c_depth[gi] < 15.0 and tot_c_nov < 10.0:
                     c_st.append("LOW_COV")
                 elif (
                     (np.isfinite(qc[gi]) and qc[gi] < 0.05 and np.isfinite(c_dj[gi]) and c_dj[gi] > effect_gamma)
-                    or (c_nov[gi] >= 0.12 and nov_r_c[:, gi].sum() >= 12.0)
+                    or (c_nov[gi] >= 0.12 and tot_c_nov >= 12.0)
                 ):
                     c_st.append("FLAGGED")
+                elif (not np.isfinite(c_jcc[gi]) or c_jcc[gi] <= 0.35) and c_nov[gi] < 0.08:
+                    c_st.append("CLEAN_PASS")
                 else:
-                    c_st.append("PASS")
+                    c_st.append("MODERATE")
             cond_status_per_gene[c_name] = c_st
 
         # Compute max pairwise difference across conditions where gene has >= 20 junction reads
         n_cond = len(unique_conds)
         for gi in range(n_genes):
             best_z = 0.0
+            best_z_nov = 0.0
             best_diff_dj = np.nan
             best_diff_nov = np.nan
             for a in range(n_cond):
                 da = cond_depth_sums[a][gi]
-                if da < 20.0:
+                na_nov = cond_nov_reads_sums[a][gi]
+                tot_a = da + na_nov
+                if tot_a < 20.0:
                     continue
                 for b in range(a + 1, n_cond):
                     db = cond_depth_sums[b][gi]
-                    if db < 20.0:
+                    nb_nov = cond_nov_reads_sums[b][gi]
+                    tot_b = db + nb_nov
+                    if tot_b < 20.0:
                         continue
-                    d_nov = abs(float(cond_nov_means[a][gi]) - float(cond_nov_means[b][gi]))
+                    pa_n = float(cond_nov_means[a][gi])
+                    pb_n = float(cond_nov_means[b][gi])
+                    d_nov = abs(pa_n - pb_n)
                     if np.isnan(best_diff_nov) or d_nov > best_diff_nov:
                         best_diff_nov = d_nov
+                    p_pool = (na_nov + nb_nov) / (tot_a + tot_b)
+                    if 0.0 < p_pool < 1.0:
+                        # Overdispersed two-proportion Z-statistic (phi_nov=2.0 conservative floor)
+                        se_nov = np.sqrt(2.0 * p_pool * (1.0 - p_pool) * (1.0 / tot_a + 1.0 / tot_b))
+                        zn = d_nov / max(1e-6, se_nov)
+                        if zn > best_z_nov:
+                            best_z_nov = zn
 
-                    ma = cond_dj_means[a][gi]
-                    mb = cond_dj_means[b][gi]
-                    if np.isfinite(ma) and np.isfinite(mb):
-                        diff_val = abs(float(ma) - float(mb))
-                        if np.isnan(best_diff_dj) or diff_val > best_diff_dj:
-                            best_diff_dj = diff_val
-                        se = np.sqrt(max(1e-6, float(cond_dj_vars[a][gi]) + float(cond_dj_vars[b][gi])))
-                        zv = diff_val / se
-                        if zv > best_z:
-                            best_z = zv
+                    if da >= 20.0 and db >= 20.0:
+                        ma = cond_dj_means[a][gi]
+                        mb = cond_dj_means[b][gi]
+                        if np.isfinite(ma) and np.isfinite(mb):
+                            diff_val = abs(float(ma) - float(mb))
+                            if np.isnan(best_diff_dj) or diff_val > best_diff_dj:
+                                best_diff_dj = diff_val
+                            se = np.sqrt(max(1e-6, float(cond_dj_vars[a][gi]) + float(cond_dj_vars[b][gi])))
+                            zv = diff_val / se
+                            if zv > best_z:
+                                best_z = zv
             max_cond_diff_delta_jcc[gi] = best_diff_dj
             max_cond_diff_novel_sj[gi] = best_diff_nov
             if np.isfinite(best_diff_dj):
                 p_cond_diff[gi] = 2.0 * norm.sf(best_z)
+            if np.isfinite(best_diff_nov):
+                p_novel_diff[gi] = 2.0 * norm.sf(best_z_nov)
 
     q_cond_diff = benjamini_hochberg(p_cond_diff)
+    q_novel_diff = benjamini_hochberg(p_novel_diff)
 
     # 5. Final intelligent cohort-level classification
     n_annot_junc = np.diff(annotation.gene_junc_indptr)
     cohort_status: List[str] = []
     cohort_category: List[str] = []
+
+    n_isoforms_arr = np.diff(annotation.gene_tx_indptr)
+
+    def _infer_cohort_cause(gi_idx: int) -> str:
+        dom = dominant_causes[gi_idx]
+        if dom != "compatible":
+            return dom
+        reasons = []
+        sj = float(systematic_jcc[gi_idx]) if np.isfinite(systematic_jcc[gi_idx]) else 0.0
+        jo = float(w_jcc_opt[gi_idx]) if np.isfinite(w_jcc_opt[gi_idx]) else sj
+        nf = float(w_novel_frac[gi_idx])
+        if sj > effect_gamma:
+            if int(n_isoforms_arr[gi_idx]) >= 2 and jo <= max(0.15, 0.45 * sj):
+                reasons.append("quantifier_or_UTR_misallocation")
+            else:
+                reasons.append("incomplete_or_incompatible_annotation")
+        if nf >= 0.10:
+            reasons.append("unannotated_splicing_at_known_sites")
+        return ";".join(reasons) if reasons else "cohort_pooled_incompatibility"
 
     for gi in range(n_genes):
         if n_annot_junc[gi] == 0 and tot_novel_reads[gi] < 15.0:
@@ -399,16 +442,17 @@ def aggregate_cohort_results(
         s_cons = float(sign_consistency[gi]) if np.isfinite(sign_consistency[gi]) else 1.0
         min_q_scale = float(np.nanmin(p_sc_mat[:, gi])) if np.any(np.isfinite(p_sc_mat[:, gi])) else 1.0
 
-        # Check condition-specific asymmetry first
+        # Check condition-specific asymmetry first: requires CLEAN_PASS in one condition and FLAGGED in another
         is_cond_specific = False
         if has_multi_cond:
             c_states = [cond_status_per_gene[c][gi] for c in unique_conds]
-            has_pass = "PASS" in c_states
+            has_pass = "CLEAN_PASS" in c_states
             has_flag = "FLAGGED" in c_states
             q_cd = float(q_cond_diff[gi]) if np.isfinite(q_cond_diff[gi]) else 1.0
+            q_nd = float(q_novel_diff[gi]) if np.isfinite(q_novel_diff[gi]) else 1.0
             d_dj = float(max_cond_diff_delta_jcc[gi]) if np.isfinite(max_cond_diff_delta_jcc[gi]) else 0.0
             d_nv = float(max_cond_diff_novel_sj[gi]) if np.isfinite(max_cond_diff_novel_sj[gi]) else 0.0
-            if has_pass and has_flag and ((q_cd < 0.05 and d_dj >= 0.20) or d_nv >= 0.15):
+            if has_pass and has_flag and ((q_cd < 0.05 and d_dj >= 0.20) or (q_nd < 0.05 and d_nv >= 0.15)):
                 is_cond_specific = True
 
         hard_sys = (c_qd < 0.01 and sys_j > hard_effect_gamma and w_dj > effect_gamma) or (
@@ -420,21 +464,21 @@ def aggregate_cohort_results(
 
         if is_cond_specific:
             cohort_status.append("CONDITION_SPECIFIC_FLAG")
-            cohort_category.append(f"condition_specific:{dominant_causes[gi]}")
+            cohort_category.append(f"condition_specific:{_infer_cohort_cause(gi)}")
         elif hard_sys:
             if n_expr_samples[gi] >= 3 and pers < 0.4 and s_cons < 0.55:
                 cohort_status.append("SPORADIC_WARN")
-                cohort_category.append(f"sample_outlier:{dominant_causes[gi]}")
+                cohort_category.append(f"sample_outlier:{_infer_cohort_cause(gi)}")
             else:
                 cohort_status.append("CONSTITUTIVE_FAIL")
-                cohort_category.append(dominant_causes[gi])
+                cohort_category.append(_infer_cohort_cause(gi))
         elif warn_sys:
             if n_expr_samples[gi] >= 3 and pers < 0.35 and s_cons < 0.50:
                 cohort_status.append("SPORADIC_WARN")
-                cohort_category.append(f"sample_outlier:{dominant_causes[gi]}")
+                cohort_category.append(f"sample_outlier:{_infer_cohort_cause(gi)}")
             else:
                 cohort_status.append("CONSTITUTIVE_WARN")
-                cohort_category.append(dominant_causes[gi])
+                cohort_category.append(_infer_cohort_cause(gi))
         else:
             cohort_status.append("PASS")
             cohort_category.append("compatible")
@@ -474,6 +518,7 @@ def aggregate_cohort_results(
         base_cols["max_cond_diff_novel_sj"] = max_cond_diff_novel_sj
         base_cols["p_cond_diff"] = p_cond_diff
         base_cols["q_cond_diff"] = q_cond_diff
+        base_cols["q_novel_diff"] = q_novel_diff
 
     base_cols["cohort_status"] = cohort_status
     base_cols["cohort_failure_cause"] = cohort_category

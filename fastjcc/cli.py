@@ -214,7 +214,7 @@ def main(argv: List[str] | None = None) -> int:
 
             plot_sample_overview(res, outdir / f"{prefix}.diagnostics.png")
         if verbose:
-            print(f"[fastJCC] Wrote {gene_out}, {junc_out}, and {qc_out}.")
+            print(f"[fastJCC] Wrote {gene_out}, {junc_out}, and {qc_out}.", flush=True)
         return 0
 
     if args.subcommand == "cohort":
@@ -267,7 +267,7 @@ def main(argv: List[str] | None = None) -> int:
                         s_res, s_dir / f"{s_res.sample_name}.diagnostics.png"
                     )
         if verbose:
-            print(f"[fastJCC] Wrote {coh_gene_out} and {coh_qc_out}.")
+            print(f"[fastJCC] Wrote {coh_gene_out} and {coh_qc_out}.", flush=True)
         return 0
 
     return 1
