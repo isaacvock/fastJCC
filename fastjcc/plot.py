@@ -18,6 +18,9 @@ def plot_sample_overview(
     dpi: int = 180,
 ) -> Path:
     """Generate a 4-panel sample QC & statistical attribution summary figure."""
+    import matplotlib
+
+    matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from scipy.stats import spearmanr
 
@@ -191,6 +194,9 @@ def plot_cohort_overview(
     dpi: int = 180,
 ) -> Path:
     """Generate a 4-panel cohort stability, attribution, and condition-differential figure."""
+    import matplotlib
+
+    matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
     out_path = Path(out_path)

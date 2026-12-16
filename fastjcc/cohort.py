@@ -452,7 +452,7 @@ def aggregate_cohort_results(
             q_nd = float(q_novel_diff[gi]) if np.isfinite(q_novel_diff[gi]) else 1.0
             d_dj = float(max_cond_diff_delta_jcc[gi]) if np.isfinite(max_cond_diff_delta_jcc[gi]) else 0.0
             d_nv = float(max_cond_diff_novel_sj[gi]) if np.isfinite(max_cond_diff_novel_sj[gi]) else 0.0
-            if has_pass and has_flag and ((q_cd < 0.05 and d_dj >= 0.20) or (q_nd < 0.05 and d_nv >= 0.15)):
+            if has_pass and has_flag and ((q_cd < 0.05 and d_dj >= effect_gamma) or (q_nd < 0.05 and d_nv >= 0.10)):
                 is_cond_specific = True
 
         hard_sys = (c_qd < 0.01 and sys_j > hard_effect_gamma and w_dj > effect_gamma) or (
