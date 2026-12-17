@@ -77,18 +77,26 @@ def _parse_manifest(manifest_path: str | Path) -> List[SampleSpec]:
     p = Path(manifest_path)
     sep = "," if p.suffix.lower() == ".csv" else "\t"
     df = pd.read_csv(p, sep=sep)
-    required = {"sample", "bam", "quant"}
+    required = {"sample", "quant"}
     if not required.issubset(set(df.columns)):
         raise ValueError(
             f"Cohort manifest {p} must contain columns {sorted(required)}; got {list(df.columns)}."
         )
+    has_bam = "bam" in df.columns
     has_sj = "sj" in df.columns
     has_cond = "condition" in df.columns
+    has_bias = "bias_model" in df.columns
     specs: List[SampleSpec] = []
     for _, row in df.iterrows():
+        bam_val = None
+        if has_bam and pd.notna(row["bam"]) and str(row["bam"]).strip() != "":
+            bam_val = str(row["bam"]).strip()
         sj_val = None
         if has_sj and pd.notna(row["sj"]) and str(row["sj"]).strip() != "":
             sj_val = str(row["sj"]).strip()
+        bias_val = None
+        if has_bias and pd.notna(row["bias_model"]) and str(row["bias_model"]).strip() != "":
+            bias_val = str(row["bias_model"]).strip()
         cond_val = (
             str(row["condition"]).strip()
             if (has_cond and pd.notna(row["condition"]) and str(row["condition"]).strip() != "")
@@ -97,10 +105,11 @@ def _parse_manifest(manifest_path: str | Path) -> List[SampleSpec]:
         specs.append(
             SampleSpec(
                 sample=str(row["sample"]).strip(),
-                bam=str(row["bam"]).strip(),
+                bam=bam_val,
                 quant=str(row["quant"]).strip(),
                 sj=sj_val,
                 condition=cond_val,
+                bias_model=bias_val,
             )
         )
     return specs
@@ -117,7 +126,11 @@ def build_parser() -> argparse.ArgumentParser:
     # Single-sample subcommand
     p_run = sub.add_parser("run", help="Analyze a single RNA-seq sample.")
     _add_common_args(p_run)
-    p_run.add_argument("--bam", required=True, help="Path to genome-aligned BAM file.")
+    p_run.add_argument(
+        "--bam",
+        default=None,
+        help="Path to genome-aligned BAM file (optional when both --load-bias and --sj are provided).",
+    )
     p_run.add_argument(
         "--quant",
         required=True,
@@ -126,9 +139,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--sj",
         default=None,
-        help="Optional path to STAR SJ.out.tab (extracted directly from BAM if omitted).",
+        help="Optional path to STAR SJ.out.tab or 6-col SJ TSV (extracted from BAM if omitted).",
     )
-    p_run.add_argument("--sample", default=None, help="Sample name (default: BAM stem).")
+    p_run.add_argument("--sample", default=None, help="Sample name (default: BAM/quant stem).")
+    p_run.add_argument(
+        "--load-bias",
+        default=None,
+        help="Optional path to pre-fitted <sample>.bias_model.npz to skip BAM bias fitting.",
+    )
     p_run.add_argument(
         "--save-bias",
         action="store_true",
@@ -144,12 +162,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_coh.add_argument(
         "--manifest",
         required=True,
-        help="TSV/CSV manifest with columns: sample, bam, quant, and optional sj, condition.",
+        help="TSV/CSV manifest with columns: sample, quant, and bam (or sj + bias_model), plus optional condition.",
     )
     p_coh.add_argument(
         "--write-per-sample",
         action="store_true",
         help="Also write individual per-sample gene and junction TSVs into <outdir>/samples/.",
+    )
+    p_coh.add_argument(
+        "--save-bias-dir",
+        default=None,
+        help="Optional directory to write per-sample <sample>.bias_model.npz files.",
     )
 
     return parser
@@ -170,6 +193,7 @@ def main(argv: List[str] | None = None) -> int:
             quant=args.quant,
             sj=args.sj,
             sample_name=args.sample,
+            bias_model=args.load_bias,
             library_type=args.library_type,
             mm_frac_threshold=args.mm_frac_threshold,
             effect_gamma=args.effect_gamma,
@@ -238,6 +262,14 @@ def main(argv: List[str] | None = None) -> int:
         coh_qc_out = outdir / "cohort.sample_qc.tsv"
         cohort_res.cohort_gene_df.to_csv(coh_gene_out, sep="\t", index=False, float_format="%.6g")
         cohort_res.sample_qc_df.to_csv(coh_qc_out, sep="\t", index=False, float_format="%.6g")
+
+        if args.save_bias_dir:
+            b_dir = Path(args.save_bias_dir)
+            b_dir.mkdir(parents=True, exist_ok=True)
+            for s_res, b_mod in zip(
+                cohort_res.sample_results, getattr(cohort_res, "bias_models", [])
+            ):
+                b_mod.save_npz(b_dir / f"{s_res.sample_name}.bias_model.npz")
 
         if args.write_per_sample:
             s_dir = outdir / "samples"

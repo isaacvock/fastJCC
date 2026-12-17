@@ -512,6 +512,7 @@ def test_end_to_end_bam_and_cli(tmp_path: Path):
             str(out_dir),
             "--sample",
             "test_isr",
+            "--save-bias",
             "-t",
             "2",
             "--quiet",
@@ -522,3 +523,43 @@ def test_end_to_end_bam_and_cli(tmp_path: Path):
     assert qc_df.loc[0, "library_type"] == "ISR"
     gene_df = pd.read_csv(out_dir / "test_isr.gene_jcc.tsv", sep="\t")
     assert len(gene_df) == ann.n_genes
+
+    # Verify BAM-free cached re-run using saved .bias_model.npz + 6-col SJ TSV
+    bias_npz = out_dir / "test_isr.bias_model.npz"
+    assert bias_npz.exists()
+    junc_df = pd.read_csv(out_dir / "test_isr.junction_jcc.tsv", sep="\t")
+    sj_6col = tmp_path / "cached_sj.tsv"
+    junc_df[["chrom", "start", "end", "strand", "uniq_reads", "mm_reads"]].to_csv(
+        sj_6col, sep="\t", index=False, header=False
+    )
+    cached_dir = tmp_path / "cli_cached_out"
+    rc_cached = cli_main(
+        [
+            "run",
+            "--gtf",
+            str(gtf_path),
+            "--fasta",
+            str(fa_path),
+            "--quant",
+            str(quant_path),
+            "--sj",
+            str(sj_6col),
+            "--load-bias",
+            str(bias_npz),
+            "-o",
+            str(cached_dir),
+            "--sample",
+            "test_isr",
+            "-t",
+            "2",
+            "--quiet",
+        ]
+    )
+    assert rc_cached == 0
+    cached_gene_df = pd.read_csv(cached_dir / "test_isr.gene_jcc.tsv", sep="\t")
+    np.testing.assert_allclose(
+        gene_df["jcc_interval"].fillna(-1.0).to_numpy(),
+        cached_gene_df["jcc_interval"].fillna(-1.0).to_numpy(),
+        rtol=1e-5,
+        atol=1e-6,
+    )

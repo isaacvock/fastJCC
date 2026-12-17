@@ -76,6 +76,30 @@ class FragmentBiasModel:
             train_tx_indices=self.train_tx_indices,
         )
 
+    @classmethod
+    def load_npz(cls, path: str | Path) -> "FragmentBiasModel":
+        """Load a previously fitted FragmentBiasModel from a .bias_model.npz archive."""
+        with np.load(path, allow_pickle=False) as archive:
+            meta = json.loads(str(archive["meta"][0]))
+            return cls(
+                library_type=str(meta["library_type"]),
+                is_paired=bool(meta["is_paired"]),
+                strand_specific=bool(meta["strand_specific"]),
+                min_frag_len=int(meta["min_frag_len"]),
+                max_frag_len=int(meta["max_frag_len"]),
+                mean_frag_len=float(meta["mean_frag_len"]),
+                log_fraglen_prob=np.array(archive["log_fraglen_prob"], dtype=np.float64),
+                read1_survival=np.array(archive["read1_survival"], dtype=np.float64),
+                read2_survival=np.array(archive["read2_survival"], dtype=np.float64),
+                vlmm_fivep_logratio=np.array(archive["vlmm_fivep_logratio"], dtype=np.float64),
+                vlmm_threep_logratio=np.array(archive["vlmm_threep_logratio"], dtype=np.float64),
+                gc_spline_grid=np.array(archive["gc_spline_grid"], dtype=np.float64),
+                relpos_spline_grid=np.array(archive["relpos_spline_grid"], dtype=np.float64),
+                spline_coefs=np.array(archive["spline_coefs"], dtype=np.float64),
+                train_tx_indices=np.array(archive["train_tx_indices"], dtype=np.int32),
+                n_train_fragments=int(meta["n_train_fragments"]),
+            )
+
 
 def natural_cubic_spline_basis(
     x: np.ndarray,

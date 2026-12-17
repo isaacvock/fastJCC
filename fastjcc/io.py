@@ -270,7 +270,7 @@ def load_star_sj(
             if not line:
                 continue
             parts = line.rstrip("\r\n").split("\t")
-            if len(parts) < 8:
+            if len(parts) < 6:
                 continue
             # Support both raw 9-column STAR SJ.out.tab and 6-column pre-formatted tables
             if len(parts) >= 9 and parts[3] in ("0", "1", "2"):

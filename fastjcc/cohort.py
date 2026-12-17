@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -20,6 +20,7 @@ class CohortJCCResult:
     sample_qc_df: pd.DataFrame
     cohort_gene_df: pd.DataFrame
     sample_results: List[SampleJCCResult]
+    bias_models: Optional[List[Any]] = None
 
 
 def aggregate_cohort_results(
