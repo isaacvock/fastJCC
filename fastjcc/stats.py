@@ -598,13 +598,26 @@ def calibrate_empirical_null(
     train_tx_indices: np.ndarray,
     mm_frac_threshold: float = 0.25,
     trim_fraction: float = 0.10,
+    train_gene_ids: Tuple[str, ...] = (),
 ) -> Tuple[float, int, float, float]:
     """Estimate sample-specific Dirichlet-Multinomial precision tau_0 and beta=0 scale dispersion
     on held-out expressed single-isoform genes via trimmed maximum likelihood.
     """
     n_tx_per_gene = np.diff(annotation.gene_tx_indptr)
     one_iso_genes = np.flatnonzero(n_tx_per_gene == 1)
-    train_gene_set = set(int(annotation.tx_gene_idx[t]) for t in train_tx_indices)
+    if train_gene_ids:
+        train_gene_set = {
+            int(annotation.gene_id_to_idx[gid])
+            for gid in train_gene_ids
+            if gid in annotation.gene_id_to_idx
+        }
+    else:
+        n_total_tx = len(annotation.tx_gene_idx)
+        train_gene_set = {
+            int(annotation.tx_gene_idx[int(t)])
+            for t in train_tx_indices
+            if 0 <= int(t) < n_total_tx
+        }
 
     # Prefer strict held-out single-isoform genes; include all if dataset is small (< 20 held-out)
     heldout_genes = [int(g) for g in one_iso_genes if int(g) not in train_gene_set]
@@ -844,6 +857,7 @@ def compute_sample_jcc_statistics(
         pred_junc=pred_junc,
         train_tx_indices=bias_model.train_tx_indices,
         mm_frac_threshold=mm_frac_threshold,
+        train_gene_ids=bias_model.train_gene_ids,
     )
     bias_disp_sd = float(1.0 / np.sqrt(tau0_hat + 1.0))
 

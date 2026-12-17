@@ -49,6 +49,7 @@ class FragmentBiasModel:
     spline_coefs: np.ndarray  # float64[8] (4 GC + 4 RelPos)
     train_tx_indices: np.ndarray  # int32[n_train_genes]
     n_train_fragments: int
+    train_gene_ids: Tuple[str, ...] = ()
 
     def save_npz(self, path: str | Path) -> None:
         meta = json.dumps(
@@ -60,6 +61,7 @@ class FragmentBiasModel:
                 "max_frag_len": self.max_frag_len,
                 "mean_frag_len": self.mean_frag_len,
                 "n_train_fragments": self.n_train_fragments,
+                "train_gene_ids": list(self.train_gene_ids),
             }
         )
         np.savez_compressed(
@@ -98,6 +100,7 @@ class FragmentBiasModel:
                 spline_coefs=np.array(archive["spline_coefs"], dtype=np.float64),
                 train_tx_indices=np.array(archive["train_tx_indices"], dtype=np.int32),
                 n_train_fragments=int(meta["n_train_fragments"]),
+                train_gene_ids=tuple(str(g) for g in meta.get("train_gene_ids", [])),
             )
 
 
@@ -736,4 +739,9 @@ def fit_bias_model(
         spline_coefs=spline_coefs,
         train_tx_indices=train_txs,
         n_train_fragments=int(len(f_tx)),
+        train_gene_ids=tuple(
+            str(annotation.gene_ids[int(annotation.tx_gene_idx[int(t)])])
+            for t in train_txs
+            if 0 <= int(t) < len(annotation.tx_gene_idx)
+        ),
     )
